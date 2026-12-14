@@ -66,11 +66,36 @@ export function formatPhoneNumber(phone, countryCode = getDefaultCountry()) {
 }
 
 export function isWasenderConfigured() {
+
+  if (String(process.env.WHATSAPP_PROVIDER || '').toLowerCase() === 'mai' && /^[a-f0-9]{64}$/.test(String(process.env.MAI_ACCESS_TOKEN || '').trim())) {
+    return true;
+  }
   const key = getApiKey();
   return Boolean(key && !key.startsWith('your_'));
 }
 
 async function wasenderRequest(method, url, { json, body, contentType } = {}) {
+
+  if (String(process.env.WHATSAPP_PROVIDER || '').toLowerCase() === 'mai' && String(url).includes('/send-message')) {
+    const tokens = [process.env.MAI_ACCESS_TOKEN, process.env.MAI_ACCESS_TOKEN_FALLBACK]
+      .map((value) => String(value || '').trim())
+      .filter((value, index, list) => /^[a-f0-9]{64}$/.test(value) && list.indexOf(value) === index);
+    const maiUrl = String(process.env.MAI_API_URL || 'https://whatsmai.com/api/send-message').trim();
+    let last = { ok: false, status: 0, json: { success: false, error: 'Whats MAI is not linked for sending.' }, body: '' };
+    for (const token of tokens) {
+      const response = await fetch(maiUrl, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(json || {}),
+      });
+      const text = await response.text();
+      let parsed = null;
+      try { parsed = text ? JSON.parse(text) : null; } catch (err) { parsed = { raw: text }; }
+      last = { ok: response.ok, status: response.status, json: parsed, body: text };
+      if (response.ok && parsed && parsed.success) return last;
+    }
+    if (tokens.length) return last;
+  }
   const headers = {
     Authorization: `Bearer ${getApiKey()}`,
     Accept: 'application/json',
